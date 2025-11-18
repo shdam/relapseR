@@ -1,0 +1,505 @@
+---
+title: "PSI plot of TCGA-DLPFC - GM"
+author: "Søren Helweg Dam - edited by Giorgia Moranzoni for publication"
+date: "2025-11-12"
+output: html_document
+---
+
+## Libraries
+
+```{r}
+library("snapcount")
+library("magrittr")
+library("dplyr")
+library("ggplot2")
+library("ggridges")
+library("ggpubr")
+```
+
+
+## TCGA-DLBCL
+
+```{r}
+message("Computing TCGA PSI")
+# https://www.ensembl.org/Homo_sapiens/Transcript/Exons?db=core;g=ENSG00000177455;r=16:28931971-28939342;t=ENST00000538922
+
+## TCGA
+# left inclusion query
+lq <- QueryBuilder(compilation="tcgav2", regions="chr16:28932089-28932345") %>% 
+  set_row_filters(strand == "+") %>% 
+  set_coordinate_modifier(Coordinates$Exact)
+# right inclusion query
+rq <- QueryBuilder(compilation="tcgav2", regions="chr16:28932613-28932910") %>% 
+  set_row_filters(strand == "+") %>% 
+  set_coordinate_modifier(Coordinates$Exact)
+# exclusion query
+ex <- QueryBuilder(compilation="tcgav2", regions="chr16:28932089-28932910") %>% 
+  set_row_filters(strand == "+") %>% 
+  set_coordinate_modifier(Coordinates$Exact)
+
+psi_tcga <- percent_spliced_in(list(lq), list(rq), list(ex), min_count=10)
+```
+
+### Metadata
+
+```{r}
+message("Acquiring TCGA metadata")
+
+if (!file.exists("../data/md_tcga.Rdata")) {
+  md_tcga <- snapcount:::get_compilation_metadata(compilation = "tcgav2")
+  save(md_tcga, file = "../data/md_tcga.Rdata")
+} else {
+  load("../data/md_tcga.Rdata")
+}
+md <- md_tcga
+
+metadata <- tibble::tibble(sample_id = md$rail_id, 
+                           Cancer = md$gdc_cases.tissue_source_site.project,
+                           project = md$gdc_cases.project.project_id,
+                           Tissue = md$gdc_cases.project.primary_site,
+                           sample_code = md$gdc_cases.samples.submitter_id,
+                           gender = md$gdc_cases.demographic.gender,
+                           outcome = md$cgc_case_primary_therapy_outcome_success,
+                           tumor_status = md$cgc_case_tumor_status,
+                           age = md$xml_age_at_initial_pathologic_diagnosis,
+                           vital = md$cgc_case_vital_status) |> 
+  dplyr::filter(
+    stringr::str_detect(stringr::str_to_lower(Cancer), "lymph")
+    ) 
+```
+
+### Subset to TCGA-DLBCL
+
+```{r}
+# PSI of TCGA-DLBCL
+psi_DLBCL <- psi_tcga %>% 
+  dplyr::filter(psi != -1) %>%
+  semi_join(metadata, by = "sample_id") %>% 
+  left_join(metadata, by = "sample_id") %>% 
+  mutate(type = "DLBCL")
+
+```
+
+### Age distribution of high and low PSI
+
+```{r}
+# Sample data
+psi_low <- dplyr::filter(psi_DLBCL, psi < 0.95)
+psi_high <- dplyr::filter(psi_DLBCL, psi >= 0.95)
+group <- c(rep("Low", 50), rep("High", 50))
+
+ages <- c(rnorm(50, mean = 30, sd = 5), rnorm(50, mean = 35, sd = 6))
+
+# Boxplot
+boxplot(ages ~ group, main = "Age Distribution by Group", xlab = "Group", ylab = "Age")
+
+```
+
+## GTEx
+
+```{r PSI}
+message("Computing GTEx PSI")
+## GTEx
+#Build new query against GTEx
+# left inclusion query
+lq_gtex <- QueryBuilder(compilation="gtexv2", regions="chr16:28932089-28932345") %>% 
+  set_row_filters(strand == "+") %>% 
+  set_coordinate_modifier(Coordinates$Exact)
+# right inclusion query
+rq_gtex <- QueryBuilder(compilation="gtexv2", regions="chr16:28932613-28932910") %>% 
+  set_row_filters(strand == "+") %>% 
+  set_coordinate_modifier(Coordinates$Exact)
+# exclusion query
+ex_gtex <- QueryBuilder(compilation="gtexv2", regions="chr16:28932089-28932910") %>% 
+  set_row_filters(strand == "+") %>% 
+  set_coordinate_modifier(Coordinates$Exact)
+
+psi_gtex <- percent_spliced_in(list(lq_gtex), list(rq_gtex), list(ex_gtex), min_count=20)
+
+md_gtex <- snapcount:::get_compilation_metadata(compilation = "gtexv2")
+
+## Tissue specific PSIs
+ts <- tissue_specificity(list(lq_gtex, rq_gtex, ex_gtex))
+blood_sample <- ts %>% filter(tissue == "Blood")
+bm_sample <- ts %>% filter(tissue == "Bone Marrow")
+spleen_sample <- ts %>% filter(tissue == "Spleen")
+
+
+
+psi_gtex_blood <- psi_gtex %>% filter(psi != -1) %>% 
+  semi_join(blood_sample, by="sample_id") %>% 
+  mutate(type = "Blood")
+md_blood <- md_gtex |> 
+  semi_join(psi_gtex_blood, by=c("rail_id"="sample_id"))
+
+psi_gtex_spleen <- psi_gtex %>% filter(psi != -1) %>% 
+  semi_join(spleen_sample, by="sample_id") %>% 
+  mutate(type = "Spleen")
+md_spleen <- md_gtex |> 
+  semi_join(psi_gtex_spleen, by=c("rail_id"="sample_id"))
+```
+
+
+
+## PSI plot 
+
+```{r}
+message("Creating PSI plot")
+colors <- c("hotpink3", "darkblue", "slategray")
+psi_plot <- psi_DLBCL %>%
+  bind_rows(psi_gtex_blood) %>%
+  bind_rows(psi_gtex_spleen) %>%
+  ggplot() +
+  aes(x = psi, fill = type, color = type, y = type) +
+  geom_density_ridges(alpha = 0.4, quantile_lines = TRUE, quantiles = 2) +
+  theme_classic(base_size = 18) +
+  scale_fill_manual(values = colors) +
+  scale_color_manual(values = colors) +
+  labs(color = "Tissue",
+       fill = "Tissue",
+       x = "Fraction of CD19 transcripts containing Exon2.",
+       y = "") +
+  theme(legend.position="none") +
+  xlim(0.6, 1.05)
+psi_plot
+# ggsave(psi_plot, filename = "../figs/PSI_TCGA-DLPFC.png", width = 10, height = 4)
+
+```
+
+## SRA 
+```{r}
+
+## SRA
+
+if (!file.exists("../data/md_sra.Rdata")) {
+  md_sra <- snapcount:::get_compilation_metadata(compilation = "srav3h") |> 
+    dplyr::filter(library_layout == "paired")
+  save(md_sra, file = "../data/md_sra.Rdata")
+} else {
+  load("../data/md_sra.Rdata")
+}
+
+
+md_sra |> dplyr::filter(stringr::str_detect(study_title, "ALL"), stringr::str_detect(sample_attributes, "leukemia"), stringr::str_detect(negate = T,sample_attributes, "T-")) |> dim()
+md_sra |> dplyr::filter(stringr::str_detect(study_title, "DLBCL")) |> dim()
+md_sra |> dplyr::filter(stringr::str_detect(study_title, "lymph node")) |> dim()
+md_sra |> dplyr::filter(stringr::str_detect(study_title, "CLL")) |> dim()
+md_sra |> dplyr::filter(stringr::str_detect(study_title, "myeloma")) |> dim()
+
+
+lq <- QueryBuilder(compilation="srav3h", regions="chr16:28932089-28932345") %>% 
+  set_row_filters(strand == "+") %>% 
+  set_coordinate_modifier(Coordinates$Exact)
+#right inclusion query
+rq <- QueryBuilder(compilation="srav3h", regions="chr16:28932613-28932910") %>% 
+  set_row_filters(strand == "+") %>% 
+  set_coordinate_modifier(Coordinates$Exact)
+#exclusion query
+ex <- QueryBuilder(compilation="srav3h", regions="chr16:28932089-28932910") %>% 
+  set_row_filters(strand == "+") %>% 
+  set_coordinate_modifier(Coordinates$Exact)
+
+psi_sra <- percent_spliced_in(list(lq), list(rq), list(ex), min_count=10)
+
+md_sra_ball <- md_sra |> 
+  dplyr::filter(stringr::str_detect(study_title, "ALL"), stringr::str_detect(sample_attributes, "leukemia"), stringr::str_detect(negate = T,sample_attributes, "T-"))
+psi_sra_ball <- psi_sra %>% 
+  dplyr::filter(psi != -1) %>% 
+  semi_join(md_sra_ball, by=c("sample_id" = "rail_id")) %>% 
+  mutate(type = "B-ALL")
+
+md_sra_cll <- md_sra |> 
+  dplyr::filter(stringr::str_detect(study_title, "CLL"),
+                study == "SRP095405"
+                )
+psi_sra_cll <- psi_sra %>% 
+  dplyr::filter(psi != -1) %>% 
+  semi_join(md_sra_cll, by=c("sample_id" = "rail_id")) %>% 
+  mutate(type = "CLL")
+md_sra_cll <- md_sra_cll |> 
+  semi_join(psi_sra_cll, by=c("rail_id" = "sample_id"))
+
+md_sra_mm <- md_sra |> 
+  dplyr::filter(stringr::str_detect(study_title, "myeloma"))
+psi_sra_mm <- psi_sra %>% 
+  dplyr::filter(psi != -1) %>%
+  semi_join(md_sra_mm, by=c("sample_id" = "rail_id")) %>% 
+  mutate(type = "MM")
+md_sra_mm <- md_sra_mm |> 
+  semi_join(psi_sra_mm, by=c("rail_id" = "sample_id"))
+
+md_sra_dlbcl <- md_sra |>
+  dplyr::filter(stringr::str_detect(study_title, "DLBCL"),
+                # study == "SRP092397",
+                # study == "SRP148423",
+                study == "SRP183071",
+                stringr::str_detect(sample_attributes, "DLBCL") |
+                  stringr::str_detect(sample_attributes, "lymphoma"),
+                # stringr::str_detect(sample_attributes, "control") | stringr::str_detect(sample_attributes, "DMSO")
+                )
+psi_sra_dlbcl <- psi_sra %>% 
+  dplyr::filter(psi != -1) %>%
+  semi_join(md_sra_dlbcl, by=c("sample_id" = "rail_id")) %>% 
+  mutate(type = "DLBCL")
+
+```
+
+# iCOPE
+
+```{r}
+# iCOPE
+
+psi_icope <- readRDS("/home/projects/dp_immunoth/people/s153398/relapseR/data/psi_icope.RDS")
+
+psi_icope <- psi_icope |> 
+  mutate(type = "B-ALL") |> 
+  rename(exclusion_group_coverage = isoform1_junction13,
+         inclusion_group1_coverage = isoform2_junction12,
+         inclusion_group2_coverage = isoform2_junction23) |> 
+  select(-event_id)
+
+
+```
+
+### Figure 3 - PSI - GM updated
+
+```{r}
+message("Creating PSI plot")
+colors <- c("hotpink3", "darkblue",  "darkred", "darkgreen")# "darkorange",
+# psi_plot_old <- psi_icope %>%
+#   rbind(psi_gtex_blood) %>%
+#   rbind(psi_gtex_spleen) %>%
+#   # rbind(psi_DLBCL |>  select(all_of(colnames(psi_icope)), type)) %>%
+#   # rbind(psi_sra_mm) %>%
+#   # rbind(psi_sra_cll) %>%
+#   rbind(psi_sra_dlbcl) %>%
+#   mutate(type = factor(type, levels = c("B-ALL", "DLBCL", "Blood", "Spleen"))) |>  #, "CLL", "MM"
+#   ggplot() +
+#   aes(x = psi*100, fill = type, color = type) +
+#   # aes(x = psi, y = type, fill = type, color = type) +
+#   # geom_density_ridges(alpha = 0.4, quantile_lines = TRUE, quantiles = 2) +
+#   # geom_histogram(binwidth = 1, alpha = 0.7) + # to have number of samples instead of percent
+#   geom_histogram(aes(y = after_stat(count / sum(count) * 100)), binwidth = 1, alpha = 0.7) + # after_stat calculates the percentage within each facet group, so each tissue type will have its own percentage scale that sums to 100%.
+#   scale_y_continuous(n.breaks = 4) +
+#   # coord_cartesian(ylim = c(0, 50)) +
+#   facet_wrap(~ type, scales = "free", ncol = 2) +
+#   theme_classic(base_size = 18) +
+#   scale_fill_manual(values = colors) +
+#   scale_color_manual(values = colors) +
+#   labs(color = "Tissue",
+#        fill = "Tissue",
+#        # x = "Fraction of CD19 transcripts containing Exon2",
+#        x = "Percent of CD19 transcripts that contain exon2 (%)",
+#        y = "% of samples") +
+#   theme(legend.position="none") +
+#   xlim(60, 105) 
+#   # ggpubr::theme_pubr()
+# psi_plot_old
+# # ggsave(psi_plot, filename = "../figs/PSI_hist_full.pdf", width = 10, height = 10)
+# # ggsave(psi_plot, filename = "../figs/PSI_full.png", width = 10, height = 10)
+
+
+psi_all <- psi_icope %>%
+  rbind(psi_gtex_blood) %>%
+  rbind(psi_gtex_spleen) %>%
+  rbind(psi_sra_dlbcl) %>%
+  mutate(type = factor(type, levels = c("B-ALL", "DLBCL", "Blood", "Spleen")),
+         psi_percent = psi * 100)
+
+# Compute histogram data manually
+hist_data <- psi_all %>%
+  group_by(type) %>%
+  mutate(bin = cut(psi_percent, breaks = seq(0, 100, by = 1), include.lowest = TRUE)) %>%
+  count(type, bin) %>% # count for each type, how many entries are in each bin
+  group_by(type) %>%
+  mutate(
+    percent = n/sum(n) * 100, # n = the number of samples whose PSI values fall into that bin for that tissue. sum(n) is the total number of samples for that tissue. 
+    # So n/sum(n)*100 is the percentage of samples whose PSI values fall into that bin for that tissue
+    bin_mid = as.numeric(sub("\\((.+),.*", "\\1", bin)) + 0.5  # midpoint of each bin
+  )
+
+psi_plot <- ggplot(hist_data, aes(x = bin_mid, y = percent, fill = type, color = type)) +
+  geom_col(width = 1, alpha = 0.7) +
+  facet_wrap(~ type, scales = "free", ncol = 2) +
+  scale_fill_manual(values = colors) +
+  scale_color_manual(values = colors) +
+  labs(
+    x = "Percent of CD19 transcripts that contain exon2 (%)",
+    y = "% of samples",
+    fill = "Tissue",
+    color = "Tissue"
+  ) +
+  theme_classic(base_size = 18) +
+  theme(legend.position = "none") +
+  xlim(60, 105)
+
+psi_plot
+ggsave(psi_plot, filename = "../figs/PSI_hist_full_perc.pdf", width = 10, height = 10)
+```
+
+### Percentage calculation - above and below 90% - GM updated
+
+```{r}
+hist_data %>%
+  group_by(type) %>%
+  summarise(
+    percent_above_90 = sum(percent[bin_mid >= 90]),
+    percent_below_90 = sum(percent[bin_mid < 90])
+  )
+```
+### PSI calculations for paper - GM updated
+
+```{r}
+# Combine all PSI data
+psi_combined <- psi_icope %>%
+  rbind(psi_gtex_blood) %>%
+  rbind(psi_gtex_spleen) %>%
+  rbind(psi_sra_dlbcl) %>%
+  mutate(type = factor(type, levels = c("B-ALL", "DLBCL", "Blood", "Spleen")))
+
+# Calculate statistics for each tissue type
+psi_stats <- psi_combined %>%
+  group_by(type) %>%
+  summarise(
+    # Convert PSI to percentage (0-1 to 0-100)
+    median_psi = median(psi * 100),
+    q25 = quantile(psi * 100, 0.25),
+    q75 = quantile(psi * 100, 0.75),
+    
+    # Percentage with >= 90% inclusion
+    pct_above_90 = sum(psi >= 0.90) / n() * 100,
+    
+    # Percentage with measurable skipping (< 100%)
+    pct_with_skipping = sum(psi < 1.0) / n() * 100,
+    
+    # Minimum PSI value
+    min_psi = min(psi * 100),
+    
+    # Sample size
+    n_samples = n()
+  ) %>%
+  mutate(across(where(is.numeric), ~round(.x, 1)))
+
+# Print formatted results
+print(psi_stats)
+
+# Or print in a more readable format:
+psi_stats %>%
+  mutate(
+    median_iqr = paste0(median_psi, "% (IQR: ", q25, "–", q75, ")"),
+    above_90 = paste0(pct_above_90, "%"),
+    with_skipping = paste0(pct_with_skipping, "%"),
+    min = paste0(min_psi, "%")
+  ) %>%
+  select(type, median_iqr, above_90, with_skipping, min, n_samples)
+```
+
+
+### Percent below 1
+
+```{r}
+
+psi_icope %>%
+  rbind(psi_gtex_blood) %>%
+  rbind(psi_gtex_spleen) %>%
+  rbind(psi_sra_dlbcl) %>%
+  group_by(type) |> 
+  summarise(spliced_in = sum(psi < 1) / n())
+
+
+```
+
+
+### RNA counts vs PSI
+
+```{r}
+psi_DLBCL |> 
+  filter(psi != -1) |> 
+  mutate(counts = ((inclusion_group1_coverage+inclusion_group2_coverage)/2)) |> 
+ggplot() +
+  aes(x = exclusion_group_coverage, y = psi, size = counts) +
+  geom_point(color = "slategray") +
+  ggpubr::theme_pubr(base_size = 16)
+
+
+```
+
+```{r}
+# Sample data
+# psi_low <- dplyr::filter(psi_DLBCL, psi < 0.95)
+# psi_high <- dplyr::filter(psi_DLBCL, psi >= 0.95)
+# group <- c(rep("Low", 50), rep("High", 50))
+
+# ages <- c(rnorm(50, mean = 30, sd = 5), rnorm(50, mean = 35, sd = 6))
+
+# psi_sra |> 
+#   filter(psi != -1) |> 
+#   mutate(counts = ((inclusion_group1_coverage+inclusion_group2_coverage)/2)) |> 
+# ggplot() +
+#   aes(x = exclusion_group_coverage, y = psi, size = counts) +
+#   geom_point(fill = "slategray") +
+#   ggpubr::theme_pubr(base_size = 16)
+
+
+# Boxplot
+psi_sra_ball |> 
+  filter(psi != -1) |> 
+  mutate(counts = ((inclusion_group1_coverage+inclusion_group2_coverage)/2)) |> 
+ggplot() +
+  aes(x = exclusion_group_coverage, y = psi, size = counts) +
+  geom_point(color = "slategray") +
+  ggpubr::theme_pubr(base_size = 16)
+
+```
+
+```{r}
+psi_sra_dlbcl |> 
+  filter(psi != -1) |> 
+  mutate(counts = ((inclusion_group1_coverage+inclusion_group2_coverage+exclusion_group_coverage)/3)) |> 
+ggplot() +
+  aes(x = exclusion_group_coverage, y = psi, size = counts) +
+  geom_point(color = "slategray") +
+  ggpubr::theme_pubr(base_size = 16)
+```
+
+
+## Boxplots
+
+```{r}
+
+md_sra_dlbcl <- md_sra_dlbcl |> 
+  mutate(sample_attributes = case_when(
+    stringr::str_starts(sample_attributes, "cell of origin") ~ sample_attributes,
+    TRUE ~ paste0("cell of origin;;UNCLASSIFIED|", sample_attributes))) |> 
+  tidyr::separate_wider_delim(sample_attributes, names = c("cell of origin", "chemotherapy cycles", "ipi", "region", "source_name", "treatment"), delim = "|") |> 
+  mutate(across(all_of(c("cell of origin", "chemotherapy cycles", "ipi", "region", "source_name", "treatment")), .fns = ~stringr::str_remove_all(.x, "^.*;;")))
+
+psi_sra_dlbcl <- psi_sra_dlbcl %>% 
+  left_join(md_sra_dlbcl, by=c("sample_id" = "rail_id"))
+
+boxplot(psi_sra_dlbcl$psi ~ psi_sra_dlbcl$treatment, main = "psi by treat", xlab = "treat", ylab = "psi")
+boxplot(psi_sra_dlbcl$psi ~ psi_sra_dlbcl$`chemotherapy cycles`, main = "psi by chemo cycles", xlab = "chemo cycles", ylab = "psi")
+boxplot(psi_sra_dlbcl$psi ~ psi_sra_dlbcl$ipi, main = "psi by ipi dose", xlab = "ipi dose", ylab = "psi")
+
+```
+```{r}
+#cd19 <- QueryBuilder(compilation="srav3h", regions="chr16:28931971-28939342") %>%
+#set_row_filters(strand == "+")
+#results <- snapcount::query_jx(cd19)
+#read_counts <- assay(results, "counts")
+md_blood <- md_gtex |> 
+  semi_join(psi_gtex_blood, by=c("rail_id"="sample_id"))
+psi_gtex_blood <- psi_gtex_blood |> 
+  left_join(md_gtex, by = c("sample_id" = "rail_id"))
+
+boxplot(psi_gtex_blood$psi ~ psi_gtex_blood$SEX, main = "psi by sex", xlab = "sex", ylab = "psi")
+boxplot(psi_gtex_blood$psi ~ psi_gtex_blood$AGE, main = "psi by age", xlab = "age", ylab = "psi")
+```
+```{r}
+boxplot(psi_DLBCL$psi ~ psi_DLBCL$gender, main = "psi by sex", xlab = "sex", ylab = "psi")
+boxplot(psi_DLBCL$psi ~ psi_DLBCL$vital, main = "psi by vitality", xlab = "vitality", ylab = "psi")
+plot(psi_DLBCL$psi ~ psi_DLBCL$age, main = "psi by age", xlab = "age", ylab = "psi")
+boxplot(psi_DLBCL$psi ~ psi_DLBCL$tumor_status, main = "psi by status", xlab = "status", ylab = "psi")
+boxplot(psi_DLBCL$psi ~ psi_DLBCL$, main = "psi by status", xlab = "status", ylab = "psi")
+```
+

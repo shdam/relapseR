@@ -8,7 +8,6 @@ output: html_document
 ## Libraries
 
 ```{r}
-rm(list = ls())
 library("snapcount")
 library("magrittr")
 library("dplyr")

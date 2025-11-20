@@ -1,6 +1,6 @@
 ---
 title: "PSI plot of TCGA-DLPFC"
-author: "Søren Helweg Dam"
+author: "Søren Helweg Dam - edited by Giorgia Moranzoni for publication"
 date: "2024-12-17"
 output: html_document
 ---
@@ -261,42 +261,130 @@ psi_icope <- psi_icope |>
 
 ```
 
-### Figure 3 - PSI
+### Figure 3 - PSI - GM updated
 
 ```{r}
 message("Creating PSI plot")
 colors <- c("hotpink3", "darkblue",  "darkred", "darkgreen")# "darkorange",
-psi_plot <- psi_icope %>%
+# psi_plot_n <- psi_icope %>%
+#   rbind(psi_gtex_blood) %>%
+#   rbind(psi_gtex_spleen) %>%
+#   # rbind(psi_DLBCL |>  select(all_of(colnames(psi_icope)), type)) %>%
+#   # rbind(psi_sra_mm) %>%
+#   # rbind(psi_sra_cll) %>%
+#   rbind(psi_sra_dlbcl) %>%
+#   mutate(type = factor(type, levels = c("B-ALL", "DLBCL", "Blood", "Spleen"))) |>  #, "CLL", "MM"
+#   ggplot() +
+#   aes(x = psi*100, fill = type, color = type) +
+#   # aes(x = psi, y = type, fill = type, color = type) +
+#   # geom_density_ridges(alpha = 0.4, quantile_lines = TRUE, quantiles = 2) +
+#   # geom_histogram(binwidth = 1, alpha = 0.7) + # to have number of samples instead of percent
+#   geom_histogram(aes(y = after_stat(count / sum(count) * 100)), binwidth = 1, alpha = 0.7) + # after_stat calculates the percentage within each facet group, so each tissue type will have its own percentage scale that sums to 100%.
+#   scale_y_continuous(n.breaks = 4) +
+#   # coord_cartesian(ylim = c(0, 50)) +
+#   facet_wrap(~ type, scales = "free", ncol = 2) +
+#   theme_classic(base_size = 18) +
+#   scale_fill_manual(values = colors) +
+#   scale_color_manual(values = colors) +
+#   labs(color = "Tissue",
+#        fill = "Tissue",
+#        # x = "Fraction of CD19 transcripts containing Exon2",
+#        x = "Percent of CD19 transcripts that contain exon2 (%)",
+#        y = "% of samples") +
+#   theme(legend.position="none") +
+#   xlim(60, 105) 
+#   # ggpubr::theme_pubr()
+# psi_plot_n
+# # ggsave(psi_plot_n, filename = "../figs/PSI_hist_full.pdf", width = 10, height = 10)
+# # ggsave(psi_plot_n, filename = "../figs/PSI_full.png", width = 10, height = 10)
+
+
+psi_all <- psi_icope %>%
   rbind(psi_gtex_blood) %>%
   rbind(psi_gtex_spleen) %>%
-  # rbind(psi_DLBCL |>  select(all_of(colnames(psi_icope)), type)) %>%
-  # rbind(psi_sra_mm) %>%
-  # rbind(psi_sra_cll) %>%
   rbind(psi_sra_dlbcl) %>%
-  mutate(type = factor(type, levels = c("B-ALL", "DLBCL", "Blood", "Spleen"))) |>  #, "CLL", "MM"
-  ggplot() +
-  aes(x = psi*100, fill = type, color = type) +
-  # aes(x = psi, y = type, fill = type, color = type) +
-  # geom_density_ridges(alpha = 0.4, quantile_lines = TRUE, quantiles = 2) +
-  geom_histogram(binwidth = 1, alpha = 0.7) +
-  scale_y_continuous(n.breaks = 4) +
-  # coord_cartesian(ylim = c(0, 50)) +
+  mutate(type = factor(type, levels = c("B-ALL", "DLBCL", "Blood", "Spleen")),
+         psi_percent = psi * 100)
+
+# Compute histogram data manually
+hist_data <- psi_all %>%
+  group_by(type) %>%
+  mutate(bin = cut(psi_percent, breaks = seq(0, 100, by = 1), include.lowest = TRUE)) %>%
+  count(type, bin) %>% # count for each type, how many entries are in each bin
+  group_by(type) %>%
+  mutate(
+    percent = n/sum(n) * 100, # n = the number of samples whose PSI values fall into that bin for that tissue. sum(n) is the total number of samples for that tissue. 
+    # So n/sum(n)*100 is the percentage of samples whose PSI values fall into that bin for that tissue
+    bin_mid = as.numeric(sub("\\((.+),.*", "\\1", bin)) + 0.5  # midpoint of each bin
+  )
+
+psi_plot <- ggplot(hist_data, aes(x = bin_mid, y = percent, fill = type, color = type)) +
+  geom_col(width = 1, alpha = 0.7) +
   facet_wrap(~ type, scales = "free", ncol = 2) +
-  theme_classic(base_size = 18) +
   scale_fill_manual(values = colors) +
   scale_color_manual(values = colors) +
-  labs(color = "Tissue",
-       fill = "Tissue",
-       # x = "Fraction of CD19 transcripts containing Exon2",
-       x = "Percent of CD19 transcripts that contain exon2 (%)",
-       y = "# of samples") +
-  theme(legend.position="none") +
-  xlim(60, 105) 
-  # ggpubr::theme_pubr()
+  labs(
+    x = "Percent of CD19 transcripts that contain exon2 (%)",
+    y = "% of samples",
+    fill = "Tissue",
+    color = "Tissue"
+  ) +
+  theme_classic(base_size = 18) +
+  theme(legend.position = "none") +
+  xlim(60, 105)
+
 psi_plot
-# ggsave(psi_plot, filename = "../figs/PSI_hist_full.pdf", width = 10, height = 10)
-ggsave(psi_plot, filename = "../figs/PSI_full.png", width = 10, height = 10)
+ggsave(psi_plot, filename = "../figs/PSI_hist_full_perc.pdf", width = 10, height = 10)
+ggsave(psi_plot, filename = "../figs/PSI_full_perc.png", width = 10, height = 10)
 ```
+### PSI calculations for paper - GM updated
+
+```{r}
+# Combine all PSI data
+psi_combined <- psi_icope %>%
+  rbind(psi_gtex_blood) %>%
+  rbind(psi_gtex_spleen) %>%
+  rbind(psi_sra_dlbcl) %>%
+  mutate(type = factor(type, levels = c("B-ALL", "DLBCL", "Blood", "Spleen")))
+
+# Calculate statistics for each tissue type
+psi_stats <- psi_combined %>%
+  group_by(type) %>%
+  summarise(
+    # Convert PSI to percentage (0-1 to 0-100)
+    median_psi = median(psi * 100),
+    q25 = quantile(psi * 100, 0.25),
+    q75 = quantile(psi * 100, 0.75),
+    
+    # Percentage with >= 90% inclusion
+    pct_above_90 = sum(psi >= 0.90) / n() * 100,
+    
+    # Percentage with measurable skipping (< 100%)
+    pct_with_skipping = sum(psi < 1.0) / n() * 100,
+    
+    # Minimum PSI value
+    min_psi = min(psi * 100),
+    
+    # Sample size
+    n_samples = n()
+  ) %>%
+  mutate(across(where(is.numeric), ~round(.x, 1)))
+
+# Print formatted results
+print(psi_stats)
+
+# Or print in a more readable format:
+psi_stats %>%
+  mutate(
+    median_iqr = paste0(median_psi, "% (IQR: ", q25, "–", q75, ")"),
+    above_90 = paste0(pct_above_90, "%"),
+    with_skipping = paste0(pct_with_skipping, "%"),
+    min = paste0(min_psi, "%")
+  ) %>%
+  select(type, median_iqr, above_90, with_skipping, min, n_samples)
+```
+
+
 ### Percent below 1
 
 ```{r}

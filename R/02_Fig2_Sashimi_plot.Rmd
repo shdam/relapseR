@@ -86,7 +86,9 @@ library(readr)
 
 # Get a list of all files in the directory structure
 # all_files <- list.files(path = "../data/zhang/outrigger", recursive = TRUE, full.names = TRUE, pattern = ".*outrigger_summary.csv")
-all_files <- list.files(path = "~/mnt/cr2/people/s153398/relapseR/data/zhang/outrigger", recursive = TRUE, full.names = TRUE, pattern = ".*outrigger_summary.csv")
+
+# all_files <- list.files(path = "~/mnt/cr2/people/s153398/relapseR/data/zhang/outrigger", recursive = TRUE, full.names = TRUE, pattern = ".*outrigger_summary.csv")
+all_files <- list.files(path = "/home/projects/dp_immunoth/people/s153398/relapseR/data/zhang/outrigger", recursive = TRUE, full.names = TRUE, pattern = ".*outrigger_summary.csv")
 
 # Read, filter, and combine all matching files into a single data frame
 exon2_data <- lapply(all_files, read_csv, show_col_types = FALSE, col_select = c(2:7), name_repair = "minimal") %>%
@@ -105,6 +107,11 @@ delta_exon2 <- delta_exon2 |>
       isoform1_junction13 = 0
     )
   )
+
+psi_patients <- delta_exon2 |> 
+  dplyr::filter(sample_id |> stringr::str_detect("CRR02597[3|1|7|5]")) |> 
+  mutate(patient = factor(c("B", "A", "C", "D"), levels = c("A", "B", "C", "D"))) |> 
+  select(patient, psi)
 
 delta_exon2 |> 
   dplyr::filter(sample_id |> stringr::str_detect("CRR02597[3|1|7|5]")) |> 

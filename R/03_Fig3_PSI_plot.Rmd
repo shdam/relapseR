@@ -14,6 +14,7 @@ library("dplyr")
 library("ggplot2")
 library("ggridges")
 library("ggpubr")
+library("SummarizedExperiment")
 ```
 
 
@@ -80,6 +81,89 @@ psi_DLBCL <- psi_tcga %>%
 
 ```
 
+### Analyzing CD19 junction coverage in DLBCL samples - GM
+
+```{r}
+message("Analyzing CD19 junction coverage in DLBCL samples TCGA")
+
+# Query ALL junctions across the entire CD19 gene
+all_cd19_junctions <- QueryBuilder(compilation="tcgav2", 
+                                   regions="chr16:28931965-28939342") %>%
+  set_row_filters(strand == "+") %>% 
+  set_coordinate_modifier(Coordinates$Within)
+
+# Extract total junction read counts per sample
+total_junction_reads <- query_jx(all_cd19_junctions)
+
+# STRIP "rail_" prefix and convert to numeric sample_ids
+numeric_sample_ids <- as.numeric(gsub("rail_", "", colnames(total_junction_reads)))
+colnames(total_junction_reads) <- numeric_sample_ids
+
+# Now filter for DLBCL samples (numeric matching)
+dlbcl_sample_ids <- metadata$sample_id
+dlbcl_samples_in_data <- colnames(total_junction_reads) %in% dlbcl_sample_ids
+
+# Subset to DLBCL only
+total_junction_reads_dlbcl <- total_junction_reads[, dlbcl_samples_in_data]
+
+# Extract counts and sum per sample
+counts_matrix <- assay(total_junction_reads_dlbcl, "counts")
+sample_totals <- colSums(counts_matrix)
+
+# Create data frame with numeric sample_id
+sample_totals_df <- data.frame(
+  sample_id = as.numeric(colnames(total_junction_reads_dlbcl)),
+  total_cd19_junctions = sample_totals
+)
+```
+
+
+```{r}
+# Summary statistics
+print(summary(sample_totals_df$total_cd19_junctions))
+
+# Key quantiles
+quantiles <- quantile(sample_totals_df$total_cd19_junctions, 
+                     probs = c(0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.95))
+cat("\nKey percentiles:\n")
+print(quantiles)
+
+# Samples at different thresholds
+cat("\nSamples passing different thresholds:\n")
+thresholds <- c(1, 10, 20, 30, 50, 100, 200)
+for(thresh in thresholds) {
+  n_above <- sum(sample_totals_df$total_cd19_junctions >= thresh)
+  pct_above <- 100 * n_above / nrow(sample_totals_df)
+  cat(sprintf("≥%3d reads: %4d samples (%.1f%%)\n", thresh, n_above, pct_above))
+}
+
+# 1. Histogram with threshold lines
+p1 <- ggplot(sample_totals_df, aes(x = total_cd19_junctions)) +
+  geom_histogram(bins = 50, fill = "steelblue", alpha = 0.7) +
+  geom_vline(xintercept = 50, color = "red", linetype = "dashed", size = 1) +
+  geom_vline(xintercept = quantiles[["25%"]], color = "orange", linetype = "dashed") +
+  geom_vline(xintercept = quantiles[["50%"]], color = "green", linetype = "dashed") +
+  annotate("text", x = 50, y = Inf, label = " 50 reads", 
+           vjust = 1.5, hjust = -0.1, color = "red", size = 3) +
+  annotate("text", x = quantiles[["25%"]], y = Inf, label = " Q1", 
+           vjust = 3, hjust = -0.1, color = "orange", size = 3) +
+  annotate("text", x = quantiles[["50%"]], y = Inf, label = " Median", 
+           vjust = 4.5, hjust = -0.1, color = "green", size = 3) +
+  labs(title = "Distribution of CD19 Junction Reads in DLBCL",
+       subtitle = "Red = 50 reads | Orange = 25th percentile | Green = Median",
+       x = "Total CD19 Junction Reads",
+       y = "Number of Samples") +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5, face = "bold"))
+
+print(p1)
+ggsave("../figs/03_DLBCL_CD19_junction_coverage_histogram_TCGA.pdf", 
+      plot = p1, width = 10, height = 6)
+
+# Save the coverage data
+#save(sample_totals_df, file = "../data/DLBCL_CD19_junction_coverage.Rdata")
+```
+
 ### Age distribution of high and low PSI
 
 ```{r}
@@ -139,8 +223,6 @@ md_spleen <- md_gtex |>
   semi_join(psi_gtex_spleen, by=c("rail_id"="sample_id"))
 ```
 
-
-
 ## PSI plot
 
 ```{r}
@@ -165,6 +247,133 @@ psi_plot
 ggsave(psi_plot, filename = "../figs/PSI_TCGA-DLPFC.png", width = 10, height = 4)
 
 ```
+
+### Analyzing CD19 junction coverage in GTEx samples - GM
+
+```{r}
+message("Analyzing CD19 junction coverage in GTEx samples")
+
+# Query ALL junctions across the entire CD19 gene in GTEx
+all_cd19_junctions_gtex <- QueryBuilder(compilation="gtexv2", 
+                                        regions="chr16:28931965-28939342") %>%
+  set_row_filters(strand == "+") %>% 
+  set_coordinate_modifier(Coordinates$Within)
+
+# Extract total junction read counts per sample
+total_junction_reads_gtex <- query_jx(all_cd19_junctions_gtex)
+
+# STRIP "rail_" prefix and convert to numeric sample_ids
+numeric_sample_ids_gtex <- as.numeric(gsub("rail_", "", colnames(total_junction_reads_gtex)))
+colnames(total_junction_reads_gtex) <- numeric_sample_ids_gtex
+
+# Extract counts and sum per sample
+counts_matrix_gtex <- assay(total_junction_reads_gtex, "counts")
+sample_totals_gtex <- colSums(counts_matrix_gtex)
+
+# Create data frame with numeric sample_id
+sample_totals_gtex_df <- data.frame(
+  sample_id = as.numeric(colnames(total_junction_reads_gtex)),
+  total_cd19_junctions = sample_totals_gtex
+)
+
+# Filter for BLOOD samples
+blood_sample_ids <- blood_sample$sample_id
+sample_totals_blood <- sample_totals_gtex_df %>%
+  filter(sample_id %in% blood_sample_ids)
+
+cat(sprintf("\n=== CD19 Junction Coverage in GTEx Blood ===\n"))
+cat(sprintf("Total blood samples: %d\n", nrow(sample_totals_blood)))
+print(summary(sample_totals_blood$total_cd19_junctions))
+
+# Key quantiles for blood
+quantiles_blood <- quantile(sample_totals_blood$total_cd19_junctions, 
+                            probs = c(0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.95))
+cat("\nKey percentiles (Blood):\n")
+print(quantiles_blood)
+
+# Samples at different thresholds - blood
+cat("\nBlood samples passing different thresholds:\n")
+thresholds <- c(1, 10, 20, 30, 50, 100, 200)
+for(thresh in thresholds) {
+  n_above <- sum(sample_totals_blood$total_cd19_junctions >= thresh)
+  pct_above <- 100 * n_above / nrow(sample_totals_blood)
+  cat(sprintf("≥%3d reads: %4d samples (%.1f%%)\n", thresh, n_above, pct_above))
+}
+
+# Filter for SPLEEN samples
+spleen_sample_ids <- spleen_sample$sample_id
+sample_totals_spleen <- sample_totals_gtex_df %>%
+  filter(sample_id %in% spleen_sample_ids)
+
+cat(sprintf("\n=== CD19 Junction Coverage in GTEx Spleen ===\n"))
+cat(sprintf("Total spleen samples: %d\n", nrow(sample_totals_spleen)))
+print(summary(sample_totals_spleen$total_cd19_junctions))
+
+# Key quantiles for spleen
+quantiles_spleen <- quantile(sample_totals_spleen$total_cd19_junctions, 
+                             probs = c(0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.95))
+cat("\nKey percentiles (Spleen):\n")
+print(quantiles_spleen)
+
+# Samples at different thresholds - spleen
+cat("\nSpleen samples passing different thresholds:\n")
+for(thresh in thresholds) {
+  n_above <- sum(sample_totals_spleen$total_cd19_junctions >= thresh)
+  pct_above <- 100 * n_above / nrow(sample_totals_spleen)
+  cat(sprintf("≥%3d reads: %4d samples (%.1f%%)\n", thresh, n_above, pct_above))
+}
+
+# PLOT 1: Blood histogram
+p1_blood <- ggplot(sample_totals_blood, aes(x = total_cd19_junctions)) +
+  geom_histogram(bins = 50, fill = "steelblue", alpha = 0.7) +
+  geom_vline(xintercept = 50, color = "red", linetype = "dashed", size = 1) +
+  geom_vline(xintercept = quantiles_blood[["25%"]], color = "orange", linetype = "dashed") +
+  geom_vline(xintercept = quantiles_blood[["50%"]], color = "green", linetype = "dashed") +
+  annotate("text", x = 50, y = Inf, label = " 50 reads", 
+           vjust = 1.5, hjust = -0.1, color = "red", size = 3) +
+  annotate("text", x = quantiles_blood[["25%"]], y = Inf, label = " Q1", 
+           vjust = 3, hjust = -0.1, color = "orange", size = 3) +
+  annotate("text", x = quantiles_blood[["50%"]], y = Inf, label = " Median", 
+           vjust = 4.5, hjust = -0.1, color = "green", size = 3) +
+  labs(title = "Distribution of CD19 Junction Reads in GTEx Blood",
+       subtitle = "Red = 50 reads | Orange = 25th percentile | Green = Median",
+       x = "Total CD19 Junction Reads",
+       y = "Number of Samples") +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5, face = "bold"))
+
+print(p1_blood)
+ggsave("../figs/03_GTEx_Blood_CD19_junction_coverage_histogram.pdf", 
+       plot = p1_blood, width = 10, height = 6)
+
+# PLOT 2: Spleen histogram
+p1_spleen <- ggplot(sample_totals_spleen, aes(x = total_cd19_junctions)) +
+  geom_histogram(bins = 50, fill = "darkgreen", alpha = 0.7) +
+  geom_vline(xintercept = 50, color = "red", linetype = "dashed", size = 1) +
+  geom_vline(xintercept = quantiles_spleen[["25%"]], color = "orange", linetype = "dashed") +
+  geom_vline(xintercept = quantiles_spleen[["50%"]], color = "green", linetype = "dashed") +
+  annotate("text", x = 50, y = Inf, label = " 50 reads", 
+           vjust = 1.5, hjust = -0.1, color = "red", size = 3) +
+  annotate("text", x = quantiles_spleen[["25%"]], y = Inf, label = " Q1", 
+           vjust = 3, hjust = -0.1, color = "orange", size = 3) +
+  annotate("text", x = quantiles_spleen[["50%"]], y = Inf, label = " Median", 
+           vjust = 4.5, hjust = -0.1, color = "green", size = 3) +
+  labs(title = "Distribution of CD19 Junction Reads in GTEx Spleen",
+       subtitle = "Red = 50 reads | Orange = 25th percentile | Green = Median",
+       x = "Total CD19 Junction Reads",
+       y = "Number of Samples") +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5, face = "bold"))
+
+print(p1_spleen)
+ggsave("../figs/03_GTEx_Spleen_CD19_junction_coverage_histogram.pdf", 
+       plot = p1_spleen, width = 10, height = 6)
+
+# # Save the coverage data
+# save(sample_totals_blood, sample_totals_spleen, 
+#      file = "../data/GTEx_CD19_junction_coverage.Rdata")
+```
+
 
 ## SRA 
 ```{r}
@@ -244,25 +453,241 @@ psi_sra_dlbcl <- psi_sra %>%
 
 ```
 
+### Analyzing CD19 junction coverage in DLBCL samples SRA - GM
+
+```{r}
+message("Analyzing CD19 junction coverage in SRA DLBCL samples")
+
+# Query ALL junctions across the entire CD19 gene in SRA
+all_cd19_junctions_sra <- QueryBuilder(compilation="srav3h", 
+                                       regions="chr16:28931965-28939342") %>%
+  set_row_filters(strand == "+") %>% 
+  set_coordinate_modifier(Coordinates$Within)
+
+# Extract total junction read counts per sample
+total_junction_reads_sra <- query_jx(all_cd19_junctions_sra)
+
+# STRIP "rail_" prefix and convert to numeric sample_ids
+numeric_sample_ids_sra <- as.numeric(gsub("rail_", "", colnames(total_junction_reads_sra)))
+colnames(total_junction_reads_sra) <- numeric_sample_ids_sra
+
+# Get DLBCL sample IDs from metadata
+dlbcl_sra_sample_ids <- md_sra_dlbcl$rail_id
+
+# Filter for DLBCL samples
+dlbcl_sra_samples_in_data <- colnames(total_junction_reads_sra) %in% dlbcl_sra_sample_ids
+
+cat(sprintf("DLBCL SRA samples in metadata: %d\n", length(dlbcl_sra_sample_ids)))
+cat(sprintf("DLBCL SRA samples found in junction data: %d\n", sum(dlbcl_sra_samples_in_data)))
+
+# Subset to DLBCL only
+total_junction_reads_sra_dlbcl <- total_junction_reads_sra[, dlbcl_sra_samples_in_data]
+
+# Extract counts and sum per sample
+counts_matrix_sra <- assay(total_junction_reads_sra_dlbcl, "counts")
+sample_totals_sra <- colSums(counts_matrix_sra)
+
+# Create data frame with numeric sample_id
+sample_totals_sra_dlbcl_df <- data.frame(
+  sample_id = as.numeric(colnames(total_junction_reads_sra_dlbcl)),
+  total_cd19_junctions = sample_totals_sra
+)
+
+# Summary statistics
+cat("\n=== CD19 Junction Read Coverage in SRA DLBCL ===\n")
+cat(sprintf("Total SRA DLBCL samples: %d\n", nrow(sample_totals_sra_dlbcl_df)))
+print(summary(sample_totals_sra_dlbcl_df$total_cd19_junctions))
+
+# Key quantiles
+quantiles_sra_dlbcl <- quantile(sample_totals_sra_dlbcl_df$total_cd19_junctions, 
+                                probs = c(0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.95))
+cat("\nKey percentiles:\n")
+print(quantiles_sra_dlbcl)
+
+# Samples at different thresholds
+cat("\nSamples passing different thresholds:\n")
+thresholds <- c(1, 10, 20, 30, 50, 100, 200)
+for(thresh in thresholds) {
+  n_above <- sum(sample_totals_sra_dlbcl_df$total_cd19_junctions >= thresh)
+  pct_above <- 100 * n_above / nrow(sample_totals_sra_dlbcl_df)
+  cat(sprintf("≥%3d reads: %4d samples (%.1f%%)\n", thresh, n_above, pct_above))
+}
+
+# Histogram
+p1_sra_dlbcl <- ggplot(sample_totals_sra_dlbcl_df, aes(x = total_cd19_junctions)) +
+  geom_histogram(bins = 50, fill = "purple", alpha = 0.7) +
+  geom_vline(xintercept = 50, color = "red", linetype = "dashed", size = 1) +
+  geom_vline(xintercept = quantiles_sra_dlbcl[["25%"]], color = "orange", linetype = "dashed") +
+  geom_vline(xintercept = quantiles_sra_dlbcl[["50%"]], color = "green", linetype = "dashed") +
+  annotate("text", x = 50, y = Inf, label = " 50 reads", 
+           vjust = 1.5, hjust = -0.1, color = "red", size = 3) +
+  annotate("text", x = quantiles_sra_dlbcl[["25%"]], y = Inf, label = " Q1", 
+           vjust = 3, hjust = -0.1, color = "orange", size = 3) +
+  annotate("text", x = quantiles_sra_dlbcl[["50%"]], y = Inf, label = " Median", 
+           vjust = 4.5, hjust = -0.1, color = "green", size = 3) +
+  labs(title = "Distribution of CD19 Junction Reads in SRA DLBCL",
+       subtitle = "Red = 50 reads | Orange = 25th percentile | Green = Median",
+       x = "Total CD19 Junction Reads",
+       y = "Number of Samples") +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5, face = "bold"))
+
+print(p1_sra_dlbcl)
+ggsave("../figs/03_SRA_DLBCL_CD19_junction_coverage_histogram.pdf", 
+       plot = p1_sra_dlbcl, width = 10, height = 6)
+```
+
 # iCOPE
 
 ```{r}
 # iCOPE
-
 psi_icope <- readRDS("../data/psi_icope.RDS")
 
 psi_icope <- psi_icope |> 
   mutate(type = "B-ALL") |> 
-  rename(exclusion_group_coverage = isoform1_junction13,
+  dplyr::rename(exclusion_group_coverage = isoform1_junction13,
          inclusion_group1_coverage = isoform2_junction12,
          inclusion_group2_coverage = isoform2_junction23) |> 
   select(-event_id)
-
-
 ```
 
-### Figure 3 - PSI - GM updated
+### Analyzing CD19 junction coverage in iCOPE - GM
 
+```{r}
+# Path to your iCOPE data directory
+icope_dir <- "/home/projects/dp_immunoth/data/iCOPE/mapped/"
+
+# Get all SJ.out.tab files
+sj_files <- list.files(icope_dir, pattern = "SJ.out.tab$", full.names = TRUE)
+
+cat(sprintf("Found %d SJ.out.tab files\n", length(sj_files)))
+
+# Function to read and filter CD19 junctions
+read_cd19_junctions <- function(file) {
+  # Read STAR SJ.out.tab file (no header, tab-delimited)
+  # Columns: chr, intron_start, intron_end, strand, motif, annotated, unique_reads, multi_reads, max_overhang
+  sj <- read.table(file, header = FALSE, sep = "\t", stringsAsFactors = FALSE)
+  colnames(sj) <- c("chr", "intron_start", "intron_end", "strand", "motif", 
+                    "annotated", "unique_reads", "multi_reads", "max_overhang")
+  
+  # Filter for CD19 gene region (chr16:28,931,965-28,939,342)
+  cd19_junctions <- sj %>%
+    filter(chr == "16" | chr == "chr16",  # handle both formats
+           strand == 1,  # 1 = + strand (0=undefined, 1=+, 2=-)
+           intron_start >= 28931965,
+           intron_end <= 28939342) %>%
+    summarise(total_cd19_junctions = sum(unique_reads))  # sum unique reads
+  
+  # Extract sample name from filename
+  sample_name <- basename(file) %>% str_remove("_SJ.out.tab")
+  
+  data.frame(sample_id = sample_name, 
+             total_cd19_junctions = cd19_junctions$total_cd19_junctions)
+}
+
+# Process all files
+icope_cd19_coverage <- map_df(sj_files, read_cd19_junctions)
+
+# Summary statistics
+cat("\n=== CD19 Junction Coverage from iCOPE BAM files ===\n")
+cat(sprintf("Total samples: %d\n", nrow(icope_cd19_coverage)))
+print(summary(icope_cd19_coverage$total_cd19_junctions))
+
+# Key quantiles
+quantiles_icope_bam <- quantile(icope_cd19_coverage$total_cd19_junctions, 
+                                probs = c(0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.95))
+cat("\nKey percentiles:\n")
+print(quantiles_icope_bam)
+
+# Samples at different thresholds
+cat("\nSamples passing different thresholds:\n")
+thresholds <- c(1, 10, 20, 30, 50, 100, 200)
+for(thresh in thresholds) {
+  n_above <- sum(icope_cd19_coverage$total_cd19_junctions >= thresh)
+  pct_above <- 100 * n_above / nrow(icope_cd19_coverage)
+  cat(sprintf("≥%3d reads: %4d samples (%.1f%%)\n", thresh, n_above, pct_above))
+}
+
+# Plot histogram
+p1_icope_bam <- ggplot(icope_cd19_coverage, aes(x = total_cd19_junctions)) +
+  geom_histogram(bins = 50, fill = "coral", alpha = 0.7) +
+  geom_vline(xintercept = 50, color = "red", linetype = "dashed", size = 1) +
+  geom_vline(xintercept = quantiles_icope_bam[["25%"]], color = "orange", linetype = "dashed") +
+  geom_vline(xintercept = quantiles_icope_bam[["50%"]], color = "green", linetype = "dashed") +
+  annotate("text", x = 50, y = Inf, label = " 50 reads", 
+           vjust = 1.5, hjust = -0.1, color = "red", size = 3) +
+  annotate("text", x = quantiles_icope_bam[["25%"]], y = Inf, label = " Q1", 
+           vjust = 3, hjust = -0.1, color = "orange", size = 3) +
+  annotate("text", x = quantiles_icope_bam[["50%"]], y = Inf, label = " Median", 
+           vjust = 4.5, hjust = -0.1, color = "green", size = 3) +
+  labs(title = "Distribution of CD19 Junction Reads in iCOPE",
+       subtitle = "Red = 50 reads | Orange = 25th percentile | Green = Median",
+       x = "Total CD19 Junction Reads",
+       y = "Number of Samples") +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5, face = "bold"))
+
+print(p1_icope_bam)
+ggsave("../figs/03_iCOPE_BAM_CD19_junction_coverage_histogram.pdf", 
+       plot = p1_icope_bam, width = 10, height = 6)
+
+# # Save coverage data
+# save(icope_cd19_coverage, file = "../data/03_iCOPE_CD19_junction_coverage_from_BAM.Rdata")
+```
+### Checking how many samples would be excluded by more stringent criteria 
+
+```{r}
+# view and clean out samples with NA values from ICOPE 
+# Show samples with NA values
+psi_icope %>% filter(is.na(psi) | is.na(inclusion_group1_coverage) | 
+                     is.na(inclusion_group2_coverage) | is.na(exclusion_group_coverage))
+
+psi_icope_clean <- psi_icope %>%
+  filter(!is.na(inclusion_group1_coverage))
+
+# Function to count samples that would be removed at different thresholds
+count_samples_removed <- function(psi_data, cohort_name) {
+  # Calculate total junction reads
+  psi_data_with_total <- psi_data %>%
+    mutate(total_junction_reads = inclusion_group1_coverage + 
+                                   inclusion_group2_coverage + 
+                                   exclusion_group_coverage)
+  
+  # Count total samples
+  n_total <- nrow(psi_data_with_total)
+  
+  # Count samples below thresholds
+  n_below_30 <- sum(psi_data_with_total$total_junction_reads < 30)
+  n_below_50 <- sum(psi_data_with_total$total_junction_reads < 50)
+  
+  # Print results
+  cat(sprintf("\n=== %s ===\n", cohort_name))
+  cat(sprintf("Total samples: %d\n", n_total))
+  cat(sprintf("Samples removed with <30 reads: %d (%.1f%%)\n", 
+              n_below_30, 100 * n_below_30 / n_total))
+  cat(sprintf("Samples removed with <50 reads: %d (%.1f%%)\n", 
+              n_below_50, 100 * n_below_50 / n_total))
+  cat(sprintf("Samples retained with ≥30 reads: %d (%.1f%%)\n", 
+              n_total - n_below_30, 100 * (n_total - n_below_30) / n_total))
+  cat(sprintf("Samples retained with ≥50 reads: %d (%.1f%%)\n", 
+              n_total - n_below_50, 100 * (n_total - n_below_50) / n_total))
+  
+  return(invisible(list(
+    cohort = cohort_name,
+    n_total = n_total,
+    n_below_30 = n_below_30,
+    n_below_50 = n_below_50
+  )))
+}
+
+# Apply to all your cohorts
+count_samples_removed(psi_gtex_blood, "GTEx Blood")
+count_samples_removed(psi_gtex_spleen, "GTEx Spleen")
+count_samples_removed(psi_sra_dlbcl, "SRA DLBCL")
+count_samples_removed(psi_icope_clean, "iCOPE B-ALL")
+```
+### Figure 3 - PSI - GM updated
+This is the figure without the stringent filtering. 
 ```{r}
 message("Creating PSI plot")
 colors <- c("hotpink3", "darkblue",  "darkred", "darkgreen")# "darkorange",
@@ -337,7 +762,135 @@ psi_plot
 ggsave(psi_plot, filename = "../figs/PSI_hist_full_perc.pdf", width = 10, height = 10)
 ggsave(psi_plot, filename = "../figs/PSI_full_perc.png", width = 10, height = 10)
 ```
-### PSI calculations for paper - GM updated
+### PSI plot after more stringent sample filtering - GM
+```{r}
+message("Creating filtered PSI plots")
+# Apply filters and report
+colors <- c("hotpink3", "darkblue", "darkred", "darkgreen")
+
+# Filter function
+filter_by_coverage <- function(psi_data, min_coverage) {
+  psi_data %>%
+    mutate(total_junction_reads = inclusion_group1_coverage + 
+                                   inclusion_group2_coverage + 
+                                   exclusion_group_coverage) %>%
+    filter(total_junction_reads >= min_coverage)
+}
+
+# ≥30 reads threshold
+psi_icope_30 <- filter_by_coverage(psi_icope_clean, 30)
+psi_gtex_blood_30 <- filter_by_coverage(psi_gtex_blood, 30)
+psi_gtex_spleen_30 <- filter_by_coverage(psi_gtex_spleen, 30)
+psi_sra_dlbcl_30 <- filter_by_coverage(psi_sra_dlbcl, 30)
+
+cat("\n=== Samples retained with ≥30 reads ===\n")
+cat(sprintf("iCOPE B-ALL: %d / %d (%.1f%%)\n", nrow(psi_icope_30), nrow(psi_icope_clean), 100*nrow(psi_icope_30)/nrow(psi_icope_clean)))
+cat(sprintf("GTEx Blood: %d / %d (%.1f%%)\n", nrow(psi_gtex_blood_30), nrow(psi_gtex_blood), 100*nrow(psi_gtex_blood_30)/nrow(psi_gtex_blood)))
+cat(sprintf("GTEx Spleen: %d / %d (%.1f%%)\n", nrow(psi_gtex_spleen_30), nrow(psi_gtex_spleen), 100*nrow(psi_gtex_spleen_30)/nrow(psi_gtex_spleen)))
+cat(sprintf("SRA DLBCL: %d / %d (%.1f%%)\n", nrow(psi_sra_dlbcl_30), nrow(psi_sra_dlbcl), 100*nrow(psi_sra_dlbcl_30)/nrow(psi_sra_dlbcl)))
+
+# ≥50 reads threshold
+psi_icope_50 <- filter_by_coverage(psi_icope_clean, 50)
+psi_gtex_blood_50 <- filter_by_coverage(psi_gtex_blood, 50)
+psi_gtex_spleen_50 <- filter_by_coverage(psi_gtex_spleen, 50)
+psi_sra_dlbcl_50 <- filter_by_coverage(psi_sra_dlbcl, 50)
+
+cat("\n=== Samples retained with ≥50 reads ===\n")
+cat(sprintf("iCOPE B-ALL: %d / %d (%.1f%%)\n", nrow(psi_icope_50), nrow(psi_icope_clean), 100*nrow(psi_icope_50)/nrow(psi_icope_clean)))
+cat(sprintf("GTEx Blood: %d / %d (%.1f%%)\n", nrow(psi_gtex_blood_50), nrow(psi_gtex_blood), 100*nrow(psi_gtex_blood_50)/nrow(psi_gtex_blood)))
+cat(sprintf("GTEx Spleen: %d / %d (%.1f%%)\n", nrow(psi_gtex_spleen_50), nrow(psi_gtex_spleen), 100*nrow(psi_gtex_spleen_50)/nrow(psi_gtex_spleen)))
+cat(sprintf("SRA DLBCL: %d / %d (%.1f%%)\n", nrow(psi_sra_dlbcl_50), nrow(psi_sra_dlbcl), 100*nrow(psi_sra_dlbcl_50)/nrow(psi_sra_dlbcl)))
+
+# Combine filtered data (≥30 reads)
+psi_all_30 <- psi_icope_30 %>%
+  rbind(psi_gtex_blood_30) %>%
+  rbind(psi_gtex_spleen_30) %>%
+  rbind(psi_sra_dlbcl_30) %>%
+  mutate(type = factor(type, levels = c("B-ALL", "DLBCL", "Blood", "Spleen")),
+         psi_percent = psi * 100)
+
+# Compute histogram data for ≥30 reads
+hist_data_30 <- psi_all_30 %>%
+  mutate(bin = cut(psi_percent, breaks = seq(0, 100, by = 1), include.lowest = TRUE)) %>%
+  group_by(type, bin) %>%
+  summarise(n = n(), .groups = 'drop') %>%
+  group_by(type) %>%
+  mutate(
+    percent = n/sum(n) * 100,
+    bin_mid = as.numeric(sub("\\((.+),.*", "\\1", as.character(bin))) + 0.5
+  )
+
+# Plot for ≥30 reads
+psi_plot_30 <- ggplot(hist_data_30, aes(x = bin_mid, y = percent, fill = type, color = type)) +
+  geom_col(width = 1, alpha = 0.7) +
+  facet_wrap(~ type, scales = "free", ncol = 2) +
+  scale_fill_manual(values = colors) +
+  scale_color_manual(values = colors) +
+  labs(
+    title = "PSI Distribution (≥30 total junction reads)",
+    x = "Percent of CD19 transcripts that contain exon2 (%)",
+    y = "% of samples",
+    fill = "Tissue",
+    color = "Tissue"
+  ) +
+  theme_classic(base_size = 18) +
+  theme(legend.position = "none",
+        plot.title = element_text(hjust = 0.5)) +
+  xlim(60, 105)
+
+print(psi_plot_30)
+ggsave("../figs/03_PSI_distribution_filtered_30reads.pdf", 
+      plot = psi_plot_30, width = 10, height = 8)
+# Save ≥30 reads plot as PNG
+ggsave("../figs/03_PSI_distribution_filtered_30reads.png", 
+       plot = psi_plot_30, width = 10, height = 8, dpi = 300, units = "in")
+
+# Combine filtered data (≥50 reads)
+psi_all_50 <- psi_icope_50 %>%
+  rbind(psi_gtex_blood_50) %>%
+  rbind(psi_gtex_spleen_50) %>%
+  rbind(psi_sra_dlbcl_50) %>%
+  mutate(type = factor(type, levels = c("B-ALL", "DLBCL", "Blood", "Spleen")),
+         psi_percent = psi * 100)
+
+# Compute histogram data for ≥50 reads
+hist_data_50 <- psi_all_50 %>%
+  mutate(bin = cut(psi_percent, breaks = seq(0, 100, by = 1), include.lowest = TRUE)) %>%
+  group_by(type, bin) %>%
+  summarise(n = n(), .groups = 'drop') %>%
+  group_by(type) %>%
+  mutate(
+    percent = n/sum(n) * 100,
+    bin_mid = as.numeric(sub("\\((.+),.*", "\\1", as.character(bin))) + 0.5
+  )
+
+# Plot for ≥50 reads
+psi_plot_50 <- ggplot(hist_data_50, aes(x = bin_mid, y = percent, fill = type, color = type)) +
+  geom_col(width = 1, alpha = 0.7) +
+  facet_wrap(~ type, scales = "free", ncol = 2) +
+  scale_fill_manual(values = colors) +
+  scale_color_manual(values = colors) +
+  labs(
+    title = "PSI Distribution (≥50 total junction reads)",
+    x = "Percent of CD19 transcripts that contain exon2 (%)",
+    y = "% of samples",
+    fill = "Tissue",
+    color = "Tissue"
+  ) +
+  theme_classic(base_size = 18) +
+  theme(legend.position = "none",
+        plot.title = element_text(hjust = 0.5)) +
+  xlim(60, 105)
+
+print(psi_plot_50)
+ggsave("../figs/03_PSI_distribution_filtered_50reads.pdf", 
+       plot = psi_plot_50, width = 10, height = 8)
+# Save ≥50 reads plot as PNG
+ggsave("../figs/03_PSI_distribution_filtered_50reads.png", 
+       plot = psi_plot_50, width = 10, height = 8, dpi = 300, units = "in")
+```
+
+### PSI calculations - GM updated
 
 ```{r}
 # Combine all PSI data

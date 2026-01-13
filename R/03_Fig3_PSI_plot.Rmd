@@ -8,6 +8,7 @@ output: html_document
 ## Libraries
 
 ```{r}
+library("tidyverse")
 library("snapcount")
 library("magrittr")
 library("dplyr")
@@ -157,7 +158,7 @@ p1 <- ggplot(sample_totals_df, aes(x = total_cd19_junctions)) +
   theme(plot.title = element_text(hjust = 0.5, face = "bold"))
 
 print(p1)
-ggsave("../figs/03_DLBCL_CD19_junction_coverage_histogram_TCGA.pdf", 
+ggsave("../figs/03_DLBCL_CD19_junction_coverage_histogram_TCGA.pdf",
       plot = p1, width = 10, height = 6)
 
 # Save the coverage data
@@ -343,7 +344,7 @@ p1_blood <- ggplot(sample_totals_blood, aes(x = total_cd19_junctions)) +
   theme(plot.title = element_text(hjust = 0.5, face = "bold"))
 
 print(p1_blood)
-ggsave("../figs/03_GTEx_Blood_CD19_junction_coverage_histogram.pdf", 
+ggsave("../figs/03_GTEx_Blood_CD19_junction_coverage_histogram.pdf",
        plot = p1_blood, width = 10, height = 6)
 
 # PLOT 2: Spleen histogram
@@ -366,12 +367,12 @@ p1_spleen <- ggplot(sample_totals_spleen, aes(x = total_cd19_junctions)) +
   theme(plot.title = element_text(hjust = 0.5, face = "bold"))
 
 print(p1_spleen)
-ggsave("../figs/03_GTEx_Spleen_CD19_junction_coverage_histogram.pdf", 
+ggsave("../figs/03_GTEx_Spleen_CD19_junction_coverage_histogram.pdf",
        plot = p1_spleen, width = 10, height = 6)
 
-# # Save the coverage data
-# save(sample_totals_blood, sample_totals_spleen, 
-#      file = "../data/GTEx_CD19_junction_coverage.Rdata")
+# Save the coverage data
+save(sample_totals_blood, sample_totals_spleen,
+     file = "../data/GTEx_CD19_junction_coverage.Rdata")
 ```
 
 
@@ -533,7 +534,7 @@ p1_sra_dlbcl <- ggplot(sample_totals_sra_dlbcl_df, aes(x = total_cd19_junctions)
   theme(plot.title = element_text(hjust = 0.5, face = "bold"))
 
 print(p1_sra_dlbcl)
-ggsave("../figs/03_SRA_DLBCL_CD19_junction_coverage_histogram.pdf", 
+ggsave("../figs/03_SRA_DLBCL_CD19_junction_coverage_histogram.pdf",
        plot = p1_sra_dlbcl, width = 10, height = 6)
 ```
 
@@ -628,11 +629,11 @@ p1_icope_bam <- ggplot(icope_cd19_coverage, aes(x = total_cd19_junctions)) +
   theme(plot.title = element_text(hjust = 0.5, face = "bold"))
 
 print(p1_icope_bam)
-ggsave("../figs/03_iCOPE_BAM_CD19_junction_coverage_histogram.pdf", 
+ggsave("../figs/03_iCOPE_BAM_CD19_junction_coverage_histogram.pdf",
        plot = p1_icope_bam, width = 10, height = 6)
 
-# # Save coverage data
-# save(icope_cd19_coverage, file = "../data/03_iCOPE_CD19_junction_coverage_from_BAM.Rdata")
+# Save coverage data
+save(icope_cd19_coverage, file = "../data/03_iCOPE_CD19_junction_coverage_from_BAM.Rdata")
 ```
 ### Checking how many samples would be excluded by more stringent criteria 
 
@@ -735,7 +736,7 @@ psi_all <- psi_icope %>%
 hist_data <- psi_all %>%
   group_by(type) %>%
   mutate(bin = cut(psi_percent, breaks = seq(0, 100, by = 1), include.lowest = TRUE)) %>%
-  count(type, bin) %>% # count for each type, how many entries are in each bin
+  dplyr::count(type, bin) %>% # count for each type, how many entries are in each bin
   group_by(type) %>%
   mutate(
     percent = n/sum(n) * 100, # n = the number of samples whose PSI values fall into that bin for that tissue. sum(n) is the total number of samples for that tissue. 
@@ -823,6 +824,7 @@ hist_data_30 <- psi_all_30 %>%
 # Plot for ≥30 reads
 psi_plot_30 <- ggplot(hist_data_30, aes(x = bin_mid, y = percent, fill = type, color = type)) +
   geom_col(width = 1, alpha = 0.7) +
+  geom_vline(xintercept = 90, linetype = "dashed", color = "black", linewidth = 0.8) +
   facet_wrap(~ type, scales = "free", ncol = 2) +
   scale_fill_manual(values = colors) +
   scale_color_manual(values = colors) +
@@ -839,10 +841,10 @@ psi_plot_30 <- ggplot(hist_data_30, aes(x = bin_mid, y = percent, fill = type, c
   xlim(60, 105)
 
 print(psi_plot_30)
-ggsave("../figs/03_PSI_distribution_filtered_30reads.pdf", 
+ggsave("../figs/03_PSI_distribution_filtered_30reads.pdf",
       plot = psi_plot_30, width = 10, height = 8)
 # Save ≥30 reads plot as PNG
-ggsave("../figs/03_PSI_distribution_filtered_30reads.png", 
+ggsave("../figs/03_PSI_distribution_filtered_30reads.png",
        plot = psi_plot_30, width = 10, height = 8, dpi = 300, units = "in")
 
 # Combine filtered data (≥50 reads)
@@ -867,6 +869,7 @@ hist_data_50 <- psi_all_50 %>%
 # Plot for ≥50 reads
 psi_plot_50 <- ggplot(hist_data_50, aes(x = bin_mid, y = percent, fill = type, color = type)) +
   geom_col(width = 1, alpha = 0.7) +
+  geom_vline(xintercept = 90, linetype = "dashed", color = "black", linewidth = 0.8) +
   facet_wrap(~ type, scales = "free", ncol = 2) +
   scale_fill_manual(values = colors) +
   scale_color_manual(values = colors) +
@@ -883,10 +886,10 @@ psi_plot_50 <- ggplot(hist_data_50, aes(x = bin_mid, y = percent, fill = type, c
   xlim(60, 105)
 
 print(psi_plot_50)
-ggsave("../figs/03_PSI_distribution_filtered_50reads.pdf", 
+ggsave("../figs/03_PSI_distribution_filtered_50reads.pdf",
        plot = psi_plot_50, width = 10, height = 8)
 # Save ≥50 reads plot as PNG
-ggsave("../figs/03_PSI_distribution_filtered_50reads.png", 
+ggsave("../figs/03_PSI_distribution_filtered_50reads.png",
        plot = psi_plot_50, width = 10, height = 8, dpi = 300, units = "in")
 ```
 
